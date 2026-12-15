@@ -1,0 +1,40 @@
+```go
+import (
+    "net/http"
+
+    authorizationv2 "github.com/opentdf/platform/protocol/go/authorization/v2"
+)
+
+func authorizationMiddleware(
+    next http.Handler,
+    client *sdk.SDK,
+    authenticatedUserToken func(*http.Request) (string, error),
+) http.Handler {
+    return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+        userJWT, err := authenticatedUserToken(r)
+        if err != nil || userJWT == "" {
+            http.Error(w, "Authentication required", http.StatusUnauthorized)
+            return
+        }
+
+        decision, err := client.AuthorizationV2.GetDecision(
+            r.Context(),
+            &authorizationv2.GetDecisionRequest{
+                EntityIdentifier: authorizationv2.ForToken(userJWT),
+                Action:           authorizationv2.ForAction("access"),
+                Resource:         resourceFromPath(r.URL.Path),
+            },
+        )
+        if err != nil || decision.GetDecision().GetDecision() != authorizationv2.Decision_DECISION_PERMIT {
+            http.Error(w, "Access denied", http.StatusForbidden)
+            return
+        }
+        // This example cannot enforce obligations, so deny decisions that require them.
+        if len(decision.GetDecision().GetRequiredObligations()) > 0 {
+            http.Error(w, "Required obligations are not supported", http.StatusForbidden)
+            return
+        }
+        next.ServeHTTP(w, r)
+    })
+}
+```

@@ -47,6 +47,8 @@ func main() {
 
 ```java
 import io.opentdf.platform.sdk.*;
+import io.opentdf.platform.authorization.v2.*;
+import io.opentdf.platform.policy.Action;
 import java.util.Collections;
 
 SDK sdk = SDKBuilder.newBuilder()
@@ -57,6 +59,25 @@ SDK sdk = SDKBuilder.newBuilder()
 
 // All Java snippets below use `sdk`.
 // Remember to call sdk.close() when done.
+```
+
+These Java examples use the OpenTDF SDK API, including its v2 authorization
+client. For OpenTDF SDK 0.19.1, use these dependencies; the explicit protobuf
+version prevents an older transitive dependency from causing `VerifyError`.
+
+```xml
+<dependencies>
+  <dependency>
+    <groupId>io.opentdf.platform</groupId>
+    <artifactId>sdk</artifactId>
+    <version>0.19.1</version>
+  </dependency>
+  <dependency>
+    <groupId>com.google.protobuf</groupId>
+    <artifactId>protobuf-java</artifactId>
+    <version>4.29.2</version>
+  </dependency>
+</dependencies>
 ```
 
 </TabItem>
@@ -97,7 +118,7 @@ Every authorization call requires an `EntityIdentifier` — the entity (user, se
 | `authorizationv2.ForClientID(clientID)` | Identify by client ID (service account / NPE) |
 | `authorizationv2.ForUserName(username)` | Identify by username |
 | `authorizationv2.ForToken(jwt)` | Resolve entity from a JWT token |
-| `authorizationv2.WithRequestToken()` | Derive entity from the request's Authorization header |
+| `authorizationv2.WithRequestToken()` | Identify the caller of the platform API, usually the service account. Use for self-checks, not end-user decisions. |
 
 ```go
 import authorizationv2 "github.com/opentdf/platform/protocol/go/authorization/v2"
@@ -186,7 +207,7 @@ EntityIdentifier.newBuilder()
 | `EntityIdentifiers.forClientId(clientId)` | Identify by client ID (service account / NPE) |
 | `EntityIdentifiers.forUserName(username)` | Identify by username |
 | `EntityIdentifiers.forToken(jwt)` | Resolve entity from a JWT token |
-| `EntityIdentifiers.withRequestToken()` | Derive entity from the request's Authorization header |
+| `EntityIdentifiers.withRequestToken()` | Identify the caller of the platform API, usually the service account. Use for self-checks, not end-user decisions. |
 
 ```typescript
 import { EntityIdentifiers } from '@opentdf/sdk';
@@ -445,7 +466,8 @@ client.AuthorizationV2.GetEntitlements(ctx, &authorizationv2.GetEntitlementsRequ
 <TabItem value="java" label="Java">
 
 ```java
-sdk.getServices().authorization().getEntitlements(req).get()
+RequestHelper.getOrThrow(sdk.getServices().authorizationV2()
+    .getEntitlementsBlocking(req, Collections.emptyMap()).execute())
 ```
 
 </TabItem>
@@ -571,10 +593,10 @@ GetEntitlementsRequest request = GetEntitlementsRequest.newBuilder()
     .setEntityIdentifier(EntityIdentifiers.forEmail("bob@OrgA.com"))
     .build();
 
-GetEntitlementsResponse resp = sdk.getServices()
-    .authorization()
-    .getEntitlements(request)
-    .get();
+GetEntitlementsResponse resp = RequestHelper.getOrThrow(sdk.getServices()
+    .authorizationV2()
+    .getEntitlementsBlocking(request, Collections.emptyMap())
+    .execute());
 
 for (EntityEntitlements entitlement : resp.getEntitlementsList()) {
     System.out.println("Entitled to: " +
@@ -636,7 +658,8 @@ client.AuthorizationV2.GetDecision(ctx, &authorizationv2.GetDecisionRequest{...}
 <TabItem value="java" label="Java">
 
 ```java
-sdk.getServices().authorization().getDecision(req).get()
+RequestHelper.getOrThrow(sdk.getServices().authorizationV2()
+    .getDecisionBlocking(req, Collections.emptyMap()).execute())
 ```
 
 </TabItem>
@@ -790,16 +813,16 @@ GetDecisionRequest request = GetDecisionRequest.newBuilder()
         "https://company.com/attr/department/value/finance"))
     .build();
 
-GetDecisionResponse resp = sdk.getServices()
-    .authorization()
-    .getDecision(request)
-    .get();
+GetDecisionResponse resp = RequestHelper.getOrThrow(sdk.getServices()
+    .authorizationV2()
+    .getDecisionBlocking(request, Collections.emptyMap())
+    .execute());
 
-Decision decision = resp.getDecision();
+ResourceDecision decision = resp.getDecision();
 if (decision.getDecision() == Decision.DECISION_PERMIT) {
     System.out.println("Access granted");
-    if (decision.getObligationsCount() > 0) {
-        System.out.println("Obligations to fulfill: " + decision.getObligationsList());
+    if (decision.getRequiredObligationsCount() > 0) {
+        System.out.println("Obligations to fulfill: " + decision.getRequiredObligationsList());
     }
 } else {
     System.out.println("Access denied");
@@ -859,7 +882,8 @@ client.AuthorizationV2.GetDecisionBulk(ctx, &authorizationv2.GetDecisionBulkRequ
 <TabItem value="java" label="Java">
 
 ```java
-sdk.getServices().authorization().getDecisionBulk(req).get()
+RequestHelper.getOrThrow(sdk.getServices().authorizationV2()
+    .getDecisionBulkBlocking(req, Collections.emptyMap()).execute())
 ```
 
 </TabItem>
@@ -1018,10 +1042,10 @@ GetDecisionBulkRequest request = GetDecisionBulkRequest.newBuilder()
     )
     .build();
 
-GetDecisionBulkResponse resp = sdk.getServices()
-    .authorization()
-    .getDecisionBulk(request)
-    .get();
+GetDecisionBulkResponse resp = RequestHelper.getOrThrow(sdk.getServices()
+    .authorizationV2()
+    .getDecisionBulkBlocking(request, Collections.emptyMap())
+    .execute());
 
 for (GetDecisionMultiResourceResponse response : resp.getDecisionResponsesList()) {
     if (response.hasAllPermitted()) {
@@ -1076,7 +1100,7 @@ const response = await platform.v2.authorization.getDecisionBulk({
 
 for (const resp of response.decisionResponses) {
   if (resp.allPermitted !== undefined) {
-    console.log('All resources permitted:', resp.allPermitted.value);
+    console.log('All resources permitted:', resp.allPermitted);
   }
   for (const resourceDecision of resp.resourceDecisions) {
     console.log(
@@ -1233,28 +1257,22 @@ Returned by [GetDecisionBulk](#getdecisionbulk). One per entity+action combinati
 
 ### Integration Pattern
 
-```go
-import authorizationv2 "github.com/opentdf/platform/protocol/go/authorization/v2"
+Authenticate the incoming request before asking the platform to authorize its user.
+In this example, `authenticatedUserToken` must validate the user's JWT signature,
+issuer, audience, and expiry, and return an error for an unauthenticated request.
+`resourceFromPath` maps a route to a server-controlled resource policy.
 
-// Example: Authorization middleware
-func authorizationMiddleware(next http.Handler, client *sdk.SDK) http.Handler {
-    return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-        decision, err := client.AuthorizationV2.GetDecision(
-            r.Context(),
-            &authorizationv2.GetDecisionRequest{
-                EntityIdentifier: authorizationv2.WithRequestToken(),
-                Action:           authorizationv2.ForAction("access"),
-                Resource:         resourceFromPath(r.URL.Path),
-            },
-        )
-        if err != nil || decision.GetDecision().GetDecision() != authorizationv2.Decision_DECISION_PERMIT {
-            http.Error(w, "Access denied", http.StatusForbidden)
-            return
-        }
-        next.ServeHTTP(w, r)
-    })
-}
-```
+The SDK still authenticates its platform call with the application's credentials.
+`ForToken(userJWT)` identifies the user whose access must be checked.
+`WithRequestToken()` would check the application's service account instead.
+
+import AuthorizationMiddlewareExample from '@site/code_samples/go/authorization-middleware.mdx';
+
+<AuthorizationMiddlewareExample />
+
+Test with two users who have different entitlements while keeping the application's
+credentials unchanged. One user's permit must not grant access to the other user.
+Also test missing or invalid user tokens, denied decisions, and platform errors.
 
 ## Error Handling
 
